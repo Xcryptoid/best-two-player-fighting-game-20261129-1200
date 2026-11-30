@@ -1,105 +1,82 @@
-// EMBER CLASH — config.js
-// Every number the fight runs on lives here: the arena, the two fighters,
-// and each move's startup / active / recovery / reach / damage. Nothing in
-// here is a copy of another game; the fighters, stage and moves are original.
+// Galebreak — game constants, the move table and the two stage definitions.
+// Every number the fight balances on lives here so the rest of the code
+// only reads it: reach in pixels, damage in health points, frames at 60fps.
 
-export const ARENA = {
-  width: 1280,
-  height: 720,
-  groundY: 600, // top of the bridge planks
-  leftWall: 70, // how far a fighter may walk left
-  rightWall: 1210, // how far a fighter may walk right
-  gravity: 0.9, // pixels per frame squared
-  roundSeconds: 60,
-};
+export const VIEW_W = 1280;
+export const VIEW_H = 720;
+export const GROUND_Y = 620;
+export const GRAVITY = 0.9;
+export const WALK_SPEED = 4.2;
+export const JUMP_SPEED = -15.5;
+export const ROUND_TIME = 60;
+export const ROUNDS_TO_WIN = 2;
+export const MAX_HEALTH = 100;
+export const MAX_METER = 100;
 
-export const FIGHTERS = [
-  {
-    id: 'sola',
-    name: 'SOLA',
-    title: 'the Sun Duelist',
-    // Slim, gold-and-orange duelist: fast feet, quick blade, lighter hits.
-    body: '#f2a541',
-    dark: '#b96a1b',
-    light: '#ffd98a',
-    accent: '#fff3c4',
-    height: 132,
-    width: 46,
-    walkSpeed: 4.6,
-    jumpSpeed: -16.5,
-    health: 100,
-    meterGain: 9, // meter gained per landed hit
-  },
-  {
-    id: 'umbra',
-    name: 'UMBRA',
-    title: 'the Dusk Warden',
-    // Broad, violet warden: slow feet, heavy gauntlet, harder hits.
-    body: '#7b5cff',
-    dark: '#4530a8',
-    light: '#b9a5ff',
-    accent: '#d9ccff',
-    height: 148,
-    width: 58,
-    walkSpeed: 3.1,
-    jumpSpeed: -15.0,
-    health: 100,
-    meterGain: 7,
-  },
-];
-
-// Move table: frames at 60fps. startup = frames before the hit lands,
-// active = frames the hitbox is live, recovery = frames before the fighter
-// can act again, reach = hitbox length in pixels past the fighter's front,
-// damage = health lost on a clean hit, chip = damage through a block.
+// One move entry: how long it winds up (startup), how long it can hit
+// (active), how long the fighter is stuck after it (recovery), how far it
+// reaches from the fighter's chest, how much damage it does, how much
+// meter it builds on a hit, and how many frames the action freezes on a
+// connect (hit-stop). Chip is the damage a blocked hit still deals.
 export const MOVES = {
-  jab: {
-    startup: 4, active: 3, recovery: 8,
-    reach: 78, damage: 5, chip: 1, knockback: 3,
-    hitStop: 4, shake: 0, meterCost: 0,
+  jab:      { startup: 4,  active: 4,  recovery: 8,  reach: 78,  damage: 4,  meter: 6,  hitstop: 3, chip: 1, launch: 0,  air: false },
+  heavy:    { startup: 10, active: 5,  recovery: 16, reach: 102, damage: 9,  meter: 9,  hitstop: 5, chip: 1, launch: 0,  air: false },
+  launcher: { startup: 8,  active: 6,  recovery: 18, reach: 82,  damage: 7,  meter: 9,  hitstop: 5, chip: 1, launch: 15, air: false },
+  air:      { startup: 3,  active: 99, recovery: 6,  reach: 86,  damage: 8,  meter: 8,  hitstop: 5, chip: 1, launch: 0,  air: true  },
+  special:  { startup: 12, active: 8,  recovery: 20, reach: 158, damage: 14, meter: 0,  hitstop: 8, chip: 3, launch: 8,  air: false, cost: 25 },
+  enhanced: { startup: 14, active: 10, recovery: 24, reach: 178, damage: 20, meter: 0,  hitstop: 12, chip: 4, launch: 12, air: false, cost: 100 },
+};
+
+// Per-fighter flavour: the same move table, slightly different numbers so
+// the match-up reads. Kite is quicker and lighter; Bram hits harder and
+// walks slower, with a touch more reach on the heavy.
+export const FIGHTERS = {
+  kite: {
+    name: 'KITE', title: 'the Gale Runner', colour: '#19c2b8', dark: '#0d7d78',
+    trim: '#ffe066', walk: 5.0, jump: -16.5, heavyDamage: 8, heavyReach: 96,
+    specialName: 'Gale Rush', enhancedName: 'Stormbreak',
   },
-  heavy: {
-    startup: 13, active: 4, recovery: 20,
-    reach: 118, damage: 12, chip: 2, knockback: 9,
-    hitStop: 8, shake: 7, meterCost: 0,
-  },
-  special: {
-    // Ember Lunge: a forward dash carrying a wide strike. Costs meter.
-    startup: 9, active: 5, recovery: 16,
-    reach: 150, damage: 9, chip: 2, knockback: 7,
-    hitStop: 6, shake: 5, meterCost: 25, lunge: 9,
+  bram: {
+    name: 'BRAM', title: 'the Stone Warden', colour: '#e07b39', dark: '#8f4a1d',
+    trim: '#ffd9a0', walk: 3.6, jump: -14.5, heavyDamage: 11, heavyReach: 112,
+    specialName: 'Quake Slam', enhancedName: 'Mountainfall',
   },
 };
 
-export const BLOCK = {
-  chipMultiplier: 1, // chip damage is the move's chip value, never scaled
-  pushback: 2,
-};
-
-export const CONTROLS = [
+// Two stages. Same fighters, different palette and different platform
+// layout, so the entry shows variety. Platforms are {x, y, w} ledges the
+// fighters can stand on; the ground is always at GROUND_Y.
+export const STAGES = [
   {
-    left: 'KeyA', right: 'KeyD', jump: 'KeyW', block: 'KeyS',
-    jab: 'KeyF', heavy: 'KeyG', special: 'KeyH',
-    label: 'P1  A/D move · W jump · S block · F jab · G heavy · H lunge',
+    name: 'Cliffside Gale', sky: ['#2b1e4f', '#c65d3b', '#f2a65a'],
+    sun: { x: 1100, y: 270, r: 62, colour: '#ffd9a0' },
+    far: '#5a3a6e', near: '#3a2447', ground: '#4a2c33', groundTop: '#7a4a3a',
+    accent: '#19c2b8',
+    platforms: [
+      { x: 120, y: 470, w: 190 },
+      { x: 970, y: 470, w: 190 },
+    ],
   },
   {
-    left: 'ArrowLeft', right: 'ArrowRight', jump: 'ArrowUp', block: 'ArrowDown',
-    jab: 'KeyK', heavy: 'KeyL', special: 'Semicolon',
-    label: 'P2  ←/→ move · ↑ jump · ↓ block · K jab · L heavy · ; lunge',
+    name: 'Moonlit Quarry', sky: ['#0b1030', '#1c2a5e', '#3d5a8a'],
+    sun: { x: 1080, y: 240, r: 48, colour: '#e8ecff' },
+    far: '#1a2348', near: '#121936', ground: '#232a3d', groundTop: '#4a5878',
+    accent: '#e07b39',
+    platforms: [
+      { x: 505, y: 440, w: 270 },
+    ],
   },
 ];
 
-export const STAGE = {
-  name: 'The Lantern Bridge',
-  // Dusk palette for the bridge at sunset: the stage never fights the sprites.
-  skyTop: '#2b1d4e',
-  skyMid: '#7a3b5e',
-  skyLow: '#e8804f',
-  sunColor: '#ffd166',
-  mountainFar: '#4a2d63',
-  mountainNear: '#33204a',
-  plank: '#6b4a2f',
-  plankDark: '#4a2f1d',
-  rope: '#c9a86a',
-  lanternGlow: '#ffb347',
+// Keys. Player 1 moves with A/D, jumps with W, blocks by holding S.
+// Player 2 moves with the arrow keys and blocks by holding Down.
+export const KEYS = {
+  p1: {
+    left: 'KeyA', right: 'KeyD', jump: 'KeyW', block: 'KeyS',
+    jab: 'KeyF', heavy: 'KeyG', launcher: 'KeyH', special: 'KeyJ', enhanced: 'KeyK',
+  },
+  p2: {
+    left: 'ArrowLeft', right: 'ArrowRight', jump: 'ArrowUp', block: 'ArrowDown',
+    jab: 'Comma', heavy: 'Period', launcher: 'Slash', special: 'KeyM', enhanced: 'KeyN',
+  },
 };

@@ -1,63 +1,59 @@
-// EMBER CLASH — input.js
-// One job: turn raw keyboard events into per-player intents. It tracks which
-// keys are held right now and which were pressed on this exact frame, so a
-// held attack key never repeats a move and a tap is always one attack.
+// Keyboard state: one place that knows which keys are down right now,
+// which were just pressed this frame, and which were just released.
+// The game polls pressed() once per frame, so a tap never gets lost
+// between frames and a held key never re-triggers an attack.
 
-import { CONTROLS } from './config.js';
-
-// Keys currently held down, by KeyboardEvent.code.
-const held = new Set();
-// Keys pressed since the last frame was consumed, by code.
+const down = new Set();
 const pressed = new Set();
+const released = new Set();
 
-export function attachInput() {
+export function initInput() {
   window.addEventListener('keydown', (event) => {
-    // Let the browser keep F5 / F12 / tab alone; swallow game keys only.
     if (event.repeat) return;
-    pressed.add(event.code);
-    held.add(event.code);
+    if (!down.has(event.code)) pressed.add(event.code);
+    down.add(event.code);
     if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Space'].includes(event.code)) {
       event.preventDefault();
     }
   });
   window.addEventListener('keyup', (event) => {
-    held.delete(event.code);
+    down.delete(event.code);
+    released.add(event.code);
   });
   window.addEventListener('blur', () => {
-    held.clear();
+    down.clear();
     pressed.clear();
+    released.clear();
   });
 }
 
-// Read one player's intents for this frame, then forget the presses.
-export function readPlayer(index) {
-  const map = CONTROLS[index];
-  const axis = (held.has(map.right) ? 1 : 0) - (held.has(map.left) ? 1 : 0);
-  const intent = {
-    move: axis, // -1 walk left, 0 stand, +1 walk right
-    jump: pressed.has(map.jump),
-    block: held.has(map.block),
-    jab: pressed.has(map.jab),
-    heavy: pressed.has(map.heavy),
-    special: pressed.has(map.special),
-  };
-  return intent;
-}
-
-// Called once per frame after both players read: presses live one frame.
-export function consumePresses() {
-  pressed.clear();
-}
-
-// Any key at all, for "press any key to start" and rematch prompts.
-export function anyKeyPressed() {
-  return pressed.size > 0;
-}
-
-export function isHeld(code) {
-  return held.has(code);
+export function isDown(code) {
+  return down.has(code);
 }
 
 export function wasPressed(code) {
   return pressed.has(code);
+}
+
+export function wasReleased(code) {
+  return released.has(code);
+}
+
+// Call once at the end of every frame: a press only counts for the frame
+// it happened in.
+export function endFrameInput() {
+  pressed.clear();
+  released.clear();
+}
+
+// Test helpers: the play-test drives the game by injecting key events
+// through these, so a scripted match needs no human at the keyboard.
+export function pressKey(code) {
+  if (!down.has(code)) pressed.add(code);
+  down.add(code);
+}
+
+export function releaseKey(code) {
+  down.delete(code);
+  released.add(code);
 }

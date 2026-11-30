@@ -1,53 +1,100 @@
-// EMBER CLASH — physics.js
-// One job: the contact rules between two fighters. It keeps bodies from
-// overlapping, keeps each fighter facing the other, and resolves every live
-// hitbox against the opponent's hurtbox exactly once per swing.
+// Movement and the world: gravity, jumping, walking, the ground, the
+// stage platforms, the walls of the arena and the push that keeps the two
+// fighters from standing inside each other.
 
-function boxesOverlap(a, b) {
-  return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
-}
+import { GRAVITY, GROUND_Y, VIEW_W, WALK_SPEED } from './config.js';
 
-// Push two overlapping bodies apart so they stand shoulder to shoulder.
-export function separateBodies(a, b) {
-  const minGap = (a.width + b.width) / 2 - 6;
-  const dx = b.x - a.x;
-  const overlap = minGap - Math.abs(dx);
-  if (overlap <= 0) return;
-  const push = overlap / 2;
-  if (dx >= 0) {
-    a.x -= push;
-    b.x += push;
-  } else {
-    a.x += push;
-    b.x -= push;
+export function applyGravity(f) {
+  if (f.y < GROUND_Y || f.vy < 0) {
+    f.vy += GRAVITY;
+    f.y += f.vy;
+    f.airborne = true;
   }
 }
 
-// Fighters always face each other while both are standing.
-export function faceEachOther(a, b) {
-  if (a.state === 'down' || b.state === 'down') return;
-  a.facing = a.x < b.x ? 1 : -1;
-  b.facing = b.x < a.x ? 1 : -1;
+// Land on the ground or on a stage platform. Platforms are one-way: a
+// fighter lands on one only while falling and while their feet were above
+// the ledge last frame.
+export function landOnSurfaces(f, platforms, previousY) {
+  if (f.vy >= 0 && f.y >= GROUND_Y) {
+    f.y = GROUND_Y;
+    f.vy = 0;
+    f.airborne = false;
+    if (f.state === 'launched') {
+      f.state = 'down';
+      f.stateT = 0;
+    } else if (f.state === 'attack' && f.attack && f.attack.id === 'air') {
+      f.attack = null;
+      f.state = 'idle';
+    }
+    return;
+  }
+  if (f.vy >= 0) {
+    for (const p of platforms) {
+      if (previousY <= p.y && f.y >= p.y && f.x > p.x - 10 && f.x < p.x + p.w + 10) {
+        f.y = p.y;
+        f.vy = 0;
+        f.airborne = false;
+        if (f.state === 'launched') {
+          f.state = 'down';
+          f.stateT = 0;
+        } else if (f.state === 'attack' && f.attack && f.attack.id === 'air') {
+          f.attack = null;
+          f.state = 'idle';
+        }
+        return;
+      }
+    }
+  }
 }
 
-// Resolve one attacker's live hitbox against the defender. Returns a hit
-// report (or null): the move, whether it was blocked, and the damage dealt.
-export function resolveHit(attacker, defender) {
-  const box = attacker.activeHitbox();
-  if (!box || attacker.moveHasHit) return null;
-  if (!boxesOverlap(box, defender.hurtbox())) return null;
-  attacker.moveHasHit = true;
-  const wasBlocking = defender.isBlocking && defender.facing !== attacker.facing;
-  const damage = defender.takeHit(box.data, attacker);
-  attacker.gainMeter(attacker.spec.meterGain);
-  defender.gainMeter(attacker.spec.meterGain / 2);
-  return {
-    move: box.move,
-    data: box.data,
-    blocked: wasBlocking,
-    damage,
-    // Where the blow landed, for sparks and floating damage numbers.
-    x: defender.x - (defender.facing * defender.width) / 2,
-    y: defender.y - defender.height * 0.62,
-  };
+export function moveFighter(f, dir, speed) {
+  f.vx = dir * speed;
+  f.x += f.vx;
+  f.state = 'walk';
 }
+
+export function stopFighter(f) {
+  f.vx = 0;
+  if (f.state === 'walk') f.state = 'idle';
+}
+
+export function jumpFighter(f, speed) {
+  if (f.y >= GROUND_Y - 1 || !f.airborne) {
+    f.vy = speed;
+    f.airborne = true;
+    f.state = 'jump';
+    f.stateT = 0;
+  }
+}
+
+export function clampToArena(f) {
+  const half = f.width / 2;
+  if (f.x < 40 + half) f.x = 40 + half;
+  if (f.x > VIEW_W - 40 - half) f.x = VIEW_W - 40 - half;
+}
+
+// The two fighters cannot overlap: shove them apart along the line
+// between them, the one being pushed giving way more.
+export function separateFighters(a, b) {
+  const minGap = (a.width + b.width) / 2 - 6;
+  const dx = b.x - a.x;
+  if (Math.abs(dx) < minGap && Math.abs(a.y - b.y) < 120) {
+    const push = (minGap - Math.abs(dx)) / 2;
+    const dir = dx >= 0 ? 1 : -1;
+    a.x -= push * dir;
+    b.x += push * dir;
+    clampToArena(a);
+    clampToArena(b);
+  }
+}
+
+// Face each other whenever neither fighter is locked in an attack.
+export function faceEachOther(a, b) {
+  if (a.state !== 'attack' && b.state !== 'attack') {
+    a.facing = a.x < b.x ? 1 : -1;
+    b.facing = b.x < a.x ? 1 : -1;
+  }
+}
+
+export { WALK_SPEED };

@@ -1,113 +1,109 @@
-// EMBER CLASH — effects.js
-// One job: everything that makes a hit feel like a hit. Particles burst
-// where a blow lands, the screen kicks on heavy blows, and hit-stop freezes
-// both fighters for a few frames so the impact reads before play resumes.
+// Juice: hit sparks, floating damage numbers, screen shake and the
+// full-screen flash of an enhanced special. All of it is drawn on the
+// canvas from numbers, no images involved, and it all fades on its own
+// so the game never has to clean it up by hand.
 
-export class Effects {
-  constructor() {
-    this.particles = [];
-    this.floaters = []; // floating damage numbers
-    this.shakeFrames = 0;
-    this.shakePower = 0;
-    this.hitStopFrames = 0;
-    this.flashFrames = 0; // white flash on a KO blow
-  }
+export function makeEffects() {
+  return {
+    sparks: [], // {x, y, vx, vy, life, maxLife, colour, size}
+    numbers: [], // {x, y, text, life, colour, size}
+    shake: 0,
+    flash: 0,
+    flashColour: '#ffffff',
+  };
+}
 
-  // A burst of sparks at (x, y) in the attacker's accent colour.
-  sparks(x, y, color, count, speed) {
-    for (let i = 0; i < count; i++) {
-      const angle = Math.random() * Math.PI * 2;
-      const v = speed * (0.4 + Math.random() * 0.8);
-      this.particles.push({
-        x, y,
-        vx: Math.cos(angle) * v,
-        vy: Math.sin(angle) * v - 1.5,
-        life: 14 + Math.floor(Math.random() * 10),
-        maxLife: 24,
-        size: 2 + Math.random() * 4,
-        color,
-      });
-    }
-  }
-
-  // A soft ring that expands from a blocked blow.
-  blockRing(x, y) {
-    for (let i = 0; i < 10; i++) {
-      const angle = (i / 10) * Math.PI * 2;
-      this.particles.push({
-        x, y,
-        vx: Math.cos(angle) * 2.2,
-        vy: Math.sin(angle) * 2.2,
-        life: 10,
-        maxLife: 10,
-        size: 3,
-        color: '#cfe8ff',
-      });
-    }
-  }
-
-  // Ember motes drifting up from the lanterns, for the stage's idle life.
-  ember(x, y) {
-    this.particles.push({
+export function spawnSparks(fx, x, y, colour, count, power) {
+  for (let i = 0; i < count; i++) {
+    const angle = Math.random() * Math.PI * 2;
+    const speed = (1 + Math.random() * 2.5) * (power || 1);
+    fx.sparks.push({
       x, y,
-      vx: (Math.random() - 0.5) * 0.4,
-      vy: -0.4 - Math.random() * 0.5,
-      life: 90,
-      maxLife: 90,
-      size: 1.5 + Math.random() * 1.5,
-      color: '#ffb347',
+      vx: Math.cos(angle) * speed,
+      vy: Math.sin(angle) * speed - 1,
+      life: 14 + Math.random() * 10,
+      maxLife: 24,
+      colour,
+      size: 2 + Math.random() * 4,
     });
   }
+}
 
-  damageNumber(x, y, text, color) {
-    this.floaters.push({ x, y, text, color, life: 40 });
+export function spawnRing(fx, x, y, colour) {
+  // A widening ring for specials: one spark entry with a negative size
+  // flag the renderer draws as a circle outline instead of a star.
+  fx.sparks.push({ x, y, vx: 0, vy: 0, life: 18, maxLife: 18, colour, size: -1 });
+}
+
+export function spawnNumber(fx, x, y, text, colour, size) {
+  fx.numbers.push({ x, y, text, life: 40, colour, size: size || 26 });
+}
+
+export function addShake(fx, amount) {
+  fx.shake = Math.min(16, fx.shake + amount);
+}
+
+export function addFlash(fx, colour) {
+  fx.flash = 14;
+  fx.flashColour = colour;
+}
+
+export function tickEffects(fx) {
+  for (const s of fx.sparks) {
+    s.x += s.vx;
+    s.y += s.vy;
+    s.vy += 0.25;
+    s.life -= 1;
   }
+  fx.sparks = fx.sparks.filter((s) => s.life > 0);
+  for (const n of fx.numbers) {
+    n.y -= 1.2;
+    n.life -= 1;
+  }
+  fx.numbers = fx.numbers.filter((n) => n.life > 0);
+  if (fx.shake > 0) fx.shake *= 0.82;
+  if (fx.shake < 0.4) fx.shake = 0;
+  if (fx.flash > 0) fx.flash -= 1;
+}
 
-  // Called on a landed hit: freeze the action and kick the camera.
-  onHit(data, blocked) {
-    this.hitStopFrames = blocked ? 2 : data.hitStop;
-    if (!blocked && data.shake > 0) {
-      this.shakeFrames = data.shake;
-      this.shakePower = data.shake;
+export function drawEffects(ctx, fx) {
+  for (const s of fx.sparks) {
+    const alpha = Math.max(0, s.life / s.maxLife);
+    ctx.globalAlpha = alpha;
+    if (s.size < 0) {
+      // Ring: grows as its life runs out.
+      const progress = 1 - s.life / s.maxLife;
+      ctx.strokeStyle = s.colour;
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.arc(s.x, s.y, 20 + progress * 130, 0, Math.PI * 2);
+      ctx.stroke();
+    } else {
+      ctx.fillStyle = s.colour;
+      ctx.save();
+      ctx.translate(s.x, s.y);
+      ctx.rotate(s.life * 0.4);
+      ctx.fillRect(-s.size / 2, -s.size / 2, s.size, s.size);
+      ctx.restore();
     }
   }
-
-  onKnockout() {
-    this.flashFrames = 8;
-    this.shakeFrames = 14;
-    this.shakePower = 9;
+  ctx.globalAlpha = 1;
+  for (const n of fx.numbers) {
+    const alpha = Math.max(0, Math.min(1, n.life / 18));
+    ctx.globalAlpha = alpha;
+    ctx.font = `900 ${n.size}px 'Trebuchet MS', sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.lineWidth = 5;
+    ctx.strokeStyle = 'rgba(0,0,0,0.7)';
+    ctx.strokeText(n.text, n.x, n.y);
+    ctx.fillStyle = n.colour;
+    ctx.fillText(n.text, n.x, n.y);
   }
-
-  // Freeze the match while hit-stop runs; the match loop checks this.
-  get frozen() {
-    return this.hitStopFrames > 0;
-  }
-
-  update() {
-    if (this.hitStopFrames > 0) this.hitStopFrames--;
-    if (this.shakeFrames > 0) this.shakeFrames--;
-    if (this.flashFrames > 0) this.flashFrames--;
-    for (const p of this.particles) {
-      p.x += p.vx;
-      p.y += p.vy;
-      p.vy += 0.12;
-      p.life--;
-    }
-    this.particles = this.particles.filter((p) => p.life > 0);
-    for (const f of this.floaters) {
-      f.y -= 1.1;
-      f.life--;
-    }
-    this.floaters = this.floaters.filter((f) => f.life > 0);
-  }
-
-  // The camera offset for this frame: a decaying random kick while shaking.
-  shakeOffset() {
-    if (this.shakeFrames <= 0) return { x: 0, y: 0 };
-    const power = (this.shakeFrames / this.shakePower) * 3.5;
-    return {
-      x: (Math.random() - 0.5) * 2 * power,
-      y: (Math.random() - 0.5) * 2 * power,
-    };
+  ctx.globalAlpha = 1;
+  if (fx.flash > 0) {
+    ctx.globalAlpha = (fx.flash / 14) * 0.35;
+    ctx.fillStyle = fx.flashColour;
+    ctx.fillRect(0, 0, 1280, 720);
+    ctx.globalAlpha = 1;
   }
 }

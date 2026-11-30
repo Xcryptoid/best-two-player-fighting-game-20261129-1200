@@ -1,104 +1,77 @@
-// EMBER CLASH — audio.js
-// One job: every sound the game makes, synthesized live with WebAudio.
-// No audio files are loaded, so the game stays fully offline and the gate's
-// reference check has nothing to chase. Audio starts on the first key press,
-// because browsers only unlock sound after a user gesture.
+// Sound, synthesized live with WebAudio: no audio files, no network.
+// A thud for hits, a metallic tick for blocks, a rising sweep for
+// specials, a bell for round starts and a low boom for a K.O. Everything
+// is wrapped so the game still runs where audio is unavailable.
 
-export class SoundBank {
-  constructor() {
-    this.ctx = null;
-    this.enabled = true;
-  }
+let ctx = null;
+let master = null;
 
-  // Create the audio context lazily, on the first gesture.
-  ensure() {
-    if (!this.ctx) {
-      try {
-        const Ctor = window.AudioContext || window.webkitAudioContext;
-        this.ctx = new Ctor();
-      } catch {
-        this.ctx = null;
-      }
+function ensureAudio() {
+  try {
+    if (!ctx) {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return null;
+      ctx = new AC();
+      master = ctx.createGain();
+      master.gain.value = 0.25;
+      master.connect(ctx.destination);
     }
-    if (this.ctx && this.ctx.state === 'suspended') void this.ctx.resume();
-    return this.ctx;
+    if (ctx.state === 'suspended') ctx.resume();
+    return ctx;
+  } catch {
+    return null;
   }
+}
 
-  // A short burst of filtered noise: whooshes, thuds and clinks.
-  noise(when, duration, filterFreq, gainPeak, type = 'bandpass') {
-    const ctx = this.ctx;
-    if (!ctx) return;
-    const len = Math.max(1, Math.floor(ctx.sampleRate * duration));
-    const buffer = ctx.createBuffer(1, len, ctx.sampleRate);
-    const data = buffer.getChannelData(0);
-    for (let i = 0; i < len; i++) data[i] = (Math.random() * 2 - 1) * (1 - i / len);
-    const src = ctx.createBufferSource();
-    src.buffer = buffer;
-    const filter = ctx.createBiquadFilter();
-    filter.type = type;
-    filter.frequency.value = filterFreq;
-    const gain = ctx.createGain();
-    gain.gain.setValueAtTime(gainPeak, when);
-    gain.gain.exponentialRampToValueAtTime(0.001, when + duration);
-    src.connect(filter).connect(gain).connect(ctx.destination);
-    src.start(when);
-    src.stop(when + duration);
-  }
-
-  // A pitched blip that slides from `from` Hz to `to` Hz.
-  tone(when, duration, from, to, gainPeak, type = 'square') {
-    const ctx = this.ctx;
-    if (!ctx) return;
-    const osc = ctx.createOscillator();
+function tone(freq, dur, type, vol, slideTo) {
+  const ac = ensureAudio();
+  if (!ac) return;
+  try {
+    const osc = ac.createOscillator();
+    const gain = ac.createGain();
     osc.type = type;
-    osc.frequency.setValueAtTime(from, when);
-    osc.frequency.exponentialRampToValueAtTime(Math.max(1, to), when + duration);
-    const gain = ctx.createGain();
-    gain.gain.setValueAtTime(gainPeak, when);
-    gain.gain.exponentialRampToValueAtTime(0.001, when + duration);
-    osc.connect(gain).connect(ctx.destination);
-    osc.start(when);
-    osc.stop(when + duration);
+    osc.frequency.setValueAtTime(freq, ac.currentTime);
+    if (slideTo) osc.frequency.exponentialRampToValueAtTime(slideTo, ac.currentTime + dur);
+    gain.gain.setValueAtTime(vol, ac.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, ac.currentTime + dur);
+    osc.connect(gain);
+    gain.connect(master);
+    osc.start();
+    osc.stop(ac.currentTime + dur);
+  } catch {
+    // Audio is decoration; a failure here must never stop the fight.
   }
+}
 
-  play(name) {
-    if (!this.enabled) return;
-    const ctx = this.ensure();
-    if (!ctx) return;
-    const now = ctx.currentTime;
-    switch (name) {
-      case 'jab':
-        this.noise(now, 0.08, 1800, 0.25);
-        break;
-      case 'heavy':
-        this.noise(now, 0.16, 500, 0.5, 'lowpass');
-        this.tone(now, 0.12, 160, 60, 0.3, 'sine');
-        break;
-      case 'special':
-        this.noise(now, 0.2, 900, 0.35);
-        this.tone(now, 0.18, 700, 180, 0.2, 'sawtooth');
-        break;
-      case 'hit':
-        this.noise(now, 0.1, 1200, 0.4);
-        this.tone(now, 0.08, 220, 90, 0.25, 'triangle');
-        break;
-      case 'block':
-        this.tone(now, 0.09, 1400, 1100, 0.2, 'square');
-        this.noise(now, 0.06, 3200, 0.15, 'highpass');
-        break;
-      case 'jump':
-        this.noise(now, 0.12, 700, 0.12);
-        break;
-      case 'ko':
-        this.noise(now, 0.5, 300, 0.6, 'lowpass');
-        this.tone(now, 0.45, 120, 30, 0.4, 'sine');
-        break;
-      case 'round':
-        this.tone(now, 0.1, 660, 660, 0.25, 'square');
-        this.tone(now + 0.12, 0.22, 880, 880, 0.25, 'square');
-        break;
-      default:
-        break;
-    }
-  }
+export function playHit(heavy) {
+  tone(heavy ? 90 : 140, 0.12, 'sine', 0.9, 55);
+  tone(heavy ? 60 : 90, 0.18, 'triangle', 0.6, 40);
+}
+
+export function playBlock() {
+  tone(1200, 0.06, 'square', 0.25, 900);
+}
+
+export function playSpecial() {
+  tone(220, 0.35, 'sawtooth', 0.5, 880);
+  tone(440, 0.3, 'sine', 0.4, 1320);
+}
+
+export function playEnhanced() {
+  tone(110, 0.6, 'sawtooth', 0.7, 1760);
+  tone(55, 0.7, 'sine', 0.9, 30);
+}
+
+export function playBell() {
+  tone(880, 0.5, 'sine', 0.5);
+  tone(1318, 0.7, 'sine', 0.3);
+}
+
+export function playKo() {
+  tone(70, 0.9, 'sine', 1.0, 28);
+  tone(140, 0.5, 'triangle', 0.5, 50);
+}
+
+export function playJump() {
+  tone(300, 0.1, 'sine', 0.2, 520);
 }

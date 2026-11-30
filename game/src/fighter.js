@@ -1,209 +1,125 @@
-// EMBER CLASH — fighter.js
-// One job: a fighter's body and its state machine. A fighter is always in
-// exactly one state — idle, walk, jump, attack, block, hit or down — and
-// every transition lives here, so the match code never pokes at raw fields.
+// One fighter: position, health, meter, rounds won and the state machine
+// that drives everything a fighter can do. States are plain strings so the
+// renderer and the match logic can read them directly:
+// idle, walk, jump, attack, block, hit, launched, down, ko, win.
 
-import { ARENA, FIGHTERS, MOVES } from './config.js';
+import { GROUND_Y, MAX_HEALTH, MAX_METER, MOVES } from './config.js';
 
-export class Fighter {
-  constructor(index) {
-    const spec = FIGHTERS[index];
-    this.index = index;
-    this.spec = spec;
-    this.name = spec.name;
-    this.title = spec.title;
-    // P1 starts left facing right, P2 starts right facing left.
-    this.x = index === 0 ? 380 : 900;
-    this.y = ARENA.groundY;
-    this.vx = 0;
-    this.vy = 0;
-    this.facing = index === 0 ? 1 : -1;
-    this.health = spec.health;
-    this.maxHealth = spec.health;
-    this.meter = 0;
-    this.state = 'idle';
-    this.stateFrame = 0; // frames spent in the current state
-    this.move = null; // active move key: 'jab' | 'heavy' | 'special'
-    this.moveHasHit = false; // the active move already connected once
-    this.roundsWon = 0;
-    this.walkCycle = 0; // leg-swing phase while walking
-    this.lungeVx = 0; // extra forward speed during a special
+export function makeFighter(def, side, x) {
+  return {
+    def,
+    side, // 1 for player one (faces right), -1 for player two
+    x,
+    y: GROUND_Y,
+    vx: 0,
+    vy: 0,
+    facing: side,
+    width: 64,
+    height: 168,
+    health: MAX_HEALTH,
+    meter: 0,
+    roundsWon: 0,
+    state: 'idle',
+    stateT: 0,
+    attack: null, // { id, t } while an attack is running
+    attackHit: false,
+    blocking: false,
+    airborne: false,
+    walkPhase: 0,
+  };
+}
+
+export function fighterHurtbox(f) {
+  return {
+    x: f.x - f.width / 2,
+    y: f.y - f.height,
+    w: f.width,
+    h: f.height,
+  };
+}
+
+export function fighterIsBusy(f) {
+  return f.state === 'attack' || f.state === 'hit' || f.state === 'launched'
+    || f.state === 'down' || f.state === 'ko' || f.state === 'win';
+}
+
+export function startAttack(f, id, move) {
+  f.state = 'attack';
+  f.stateT = 0;
+  f.attack = { id, t: 0 };
+  f.attackHit = false;
+  if (move.air) {
+    // A dive attack keeps falling fast and steers slightly forward.
+    f.vy = Math.max(f.vy, 6);
+    f.vx = f.facing * 3.5;
+  } else {
+    f.vx = 0;
   }
+}
 
-  get width() { return this.spec.width; }
-  get height() { return this.spec.height; }
-  get onGround() { return this.y >= ARENA.groundY; }
-  get isAttacking() { return this.state === 'attack'; }
-  get isBlocking() { return this.state === 'block'; }
-
-  resetForRound() {
-    this.x = this.index === 0 ? 380 : 900;
-    this.y = ARENA.groundY;
-    this.vx = 0;
-    this.vy = 0;
-    this.facing = this.index === 0 ? 1 : -1;
-    this.health = this.maxHealth;
-    this.meter = 0;
-    this.state = 'idle';
-    this.stateFrame = 0;
-    this.move = null;
-    this.moveHasHit = false;
-    this.lungeVx = 0;
+export function applyHit(f, damage, launch, push, attacker) {
+  f.health = Math.max(0, f.health - damage);
+  f.blocking = false;
+  f.vx = push * (attacker.facing || 1);
+  if (launch > 0) {
+    f.state = 'launched';
+    f.stateT = 0;
+    f.vy = -launch;
+    f.airborne = true;
+  } else {
+    f.state = 'hit';
+    f.stateT = 0;
   }
+  f.attack = null;
+}
 
-  setState(state) {
-    this.state = state;
-    this.stateFrame = 0;
-  }
+export function applyChip(f, chip, push, attacker) {
+  // A blocked hit still hurts a little, builds the defender's meter and
+  // shoves them back — blocking is safe, never free.
+  f.health = Math.max(0, f.health - chip);
+  f.meter = Math.min(MAX_METER, f.meter + 4);
+  f.blocking = false;
+  f.vx = push * 0.6 * (attacker.facing || 1);
+  f.state = 'block';
+  f.stateT = 0;
+  f.attack = null;
+}
 
-  // Start a move if the fighter is free to act. Returns true when it starts.
-  startMove(key) {
-    if (this.state !== 'idle' && this.state !== 'walk' && this.state !== 'jump') return false;
-    const data = MOVES[key];
-    if (key === 'special' && this.meter < data.meterCost) return false;
-    if (key === 'special') {
-      this.meter -= data.meterCost;
-      this.lungeVx = data.lunge * this.facing;
+export function gainMeter(f, amount) {
+  f.meter = Math.min(MAX_METER, f.meter + amount);
+}
+
+export function resetForRound(f, x, facing) {
+  f.x = x;
+  f.y = GROUND_Y;
+  f.vx = 0;
+  f.vy = 0;
+  f.facing = facing;
+  f.health = MAX_HEALTH;
+  f.state = 'idle';
+  f.stateT = 0;
+  f.attack = null;
+  f.attackHit = false;
+  f.blocking = false;
+  f.airborne = false;
+}
+
+// Advance the fighter's own timers by one frame. Movement and hit
+// resolution live in physics.js and moves.js; this only ages states.
+export function tickFighter(f) {
+  f.stateT += 1;
+  if (f.attack) f.attack.t += 1;
+  if (f.state === 'walk') f.walkPhase += 0.25;
+  if (f.state === 'attack' && f.attack) {
+    const move = MOVES[f.attack.id];
+    const total = move.startup + move.active + move.recovery;
+    if (f.attack.t >= total) {
+      f.attack = null;
+      if (!f.airborne) f.state = 'idle';
     }
-    this.move = key;
-    this.moveHasHit = false;
-    this.setState('attack');
-    return true;
-  }
-
-  // The move's hitbox while its active frames run, or null when it cannot hit.
-  activeHitbox() {
-    if (this.state !== 'attack' || !this.move) return null;
-    const data = MOVES[this.move];
-    const f = this.stateFrame;
-    if (f < data.startup || f >= data.startup + data.active) return null;
-    const front = this.x + (this.facing * this.width) / 2;
-    return {
-      x: this.facing === 1 ? front : front - data.reach,
-      y: this.y - this.height * 0.85,
-      w: data.reach,
-      h: this.height * 0.7,
-      move: this.move,
-      data,
-    };
-  }
-
-  // The fighter's hurtbox: the body an opponent's hitbox can touch.
-  hurtbox() {
-    return {
-      x: this.x - this.width / 2,
-      y: this.y - this.height,
-      w: this.width,
-      h: this.height,
-    };
-  }
-
-  // Apply a landed hit. Blocking turns it into chip damage and no stun.
-  takeHit(data, attacker) {
-    if (this.state === 'down') return 0;
-    if (this.isBlocking && this.facing !== attacker.facing) {
-      this.health = Math.max(0, this.health - data.chip);
-      this.vx = data.knockback * 0.4 * attacker.facing;
-      return data.chip;
-    }
-    this.health = Math.max(0, this.health - data.damage);
-    this.vx = data.knockback * attacker.facing;
-    if (this.health <= 0) {
-      this.setState('down');
-    } else {
-      this.setState('hit');
-    }
-    return data.damage;
-  }
-
-  gainMeter(amount) {
-    this.meter = Math.min(100, this.meter + amount);
-  }
-
-  // One frame of the fighter, driven by this frame's intent.
-  update(intent) {
-    this.stateFrame++;
-    const spec = this.spec;
-
-    switch (this.state) {
-      case 'idle':
-      case 'walk': {
-        if (intent.block && this.onGround) {
-          this.setState('block');
-          break;
-        }
-        if (intent.jump && this.onGround) {
-          this.vy = spec.jumpSpeed;
-          this.setState('jump');
-          break;
-        }
-        if (intent.jab && this.startMove('jab')) break;
-        if (intent.heavy && this.startMove('heavy')) break;
-        if (intent.special && this.startMove('special')) break;
-        if (intent.move !== 0) {
-          this.setState('walk');
-          this.vx = intent.move * spec.walkSpeed;
-          this.walkCycle += 0.25;
-        } else {
-          this.setState('idle');
-          this.vx = 0;
-        }
-        break;
-      }
-      case 'jump': {
-        if (intent.jab && this.startMove('jab')) break;
-        if (intent.heavy && this.startMove('heavy')) break;
-        this.vx = intent.move * spec.walkSpeed * 0.8;
-        break;
-      }
-      case 'attack': {
-        const data = MOVES[this.move];
-        // The special lunges forward through its startup and active frames.
-        if (this.move === 'special' && this.stateFrame <= data.startup + data.active) {
-          this.vx = this.lungeVx;
-        } else {
-          this.vx = 0;
-        }
-        if (this.stateFrame >= data.startup + data.active + data.recovery) {
-          this.move = null;
-          this.lungeVx = 0;
-          this.setState(this.onGround ? 'idle' : 'jump');
-        }
-        break;
-      }
-      case 'block': {
-        this.vx = 0;
-        if (!intent.block || !this.onGround) this.setState('idle');
-        break;
-      }
-      case 'hit': {
-        this.vx *= 0.8;
-        if (this.stateFrame >= 12) this.setState('idle');
-        break;
-      }
-      case 'down': {
-        this.vx = 0;
-        break;
-      }
-      case 'win': {
-        this.vx = 0;
-        break;
-      }
-    }
-
-    // Gravity and the floor.
-    if (!this.onGround || this.vy < 0) {
-      this.vy += ARENA.gravity;
-      this.y += this.vy;
-      if (this.y >= ARENA.groundY) {
-        this.y = ARENA.groundY;
-        this.vy = 0;
-        if (this.state === 'jump') this.setState('idle');
-      }
-    }
-
-    this.x += this.vx;
-    if (this.x < ARENA.leftWall) this.x = ARENA.leftWall;
-    if (this.x > ARENA.rightWall) this.x = ARENA.rightWall;
+  } else if (f.state === 'hit' && f.stateT >= 12) {
+    f.state = 'idle';
+  } else if (f.state === 'block' && f.stateT >= 8) {
+    f.state = 'idle';
   }
 }
